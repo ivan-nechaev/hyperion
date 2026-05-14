@@ -1,0 +1,31 @@
+services:
+  redis:
+    image: redis:7
+    ports:
+      - "6379:6379"
+    restart: always
+  
+  clickhouse:
+    image: clickhouse/clickhouse-server:latest
+    ports:
+      - "8123:8123"
+      - "9000:9000"
+    environment:
+      - CLICKHOUSE_USER=${CH_USER}
+      - CLICKHOUSE_PASSWORD=${CH_PASS}
+      - CLICKHOUSE_DB=${CH_DATABASE}
+    volumes:
+      - ./data/clickhouse:/var/lib/clickhouse
+    restart: always
+
+
+  # grafana:
+  #   image: grafana/grafana-oss:latest
+  #   user: "0"
+  #   ports:
+  #     - "3000:3000"
+  #   volumes:
+  #     - ./data/grafana:/var/lib/grafana
+  #   depends_on: 
+  #     - clickhouse
+  #   restart: always
