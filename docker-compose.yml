@@ -18,6 +18,22 @@ services:
       - ./data/clickhouse:/var/lib/clickhouse
     restart: always
 
+  app:
+    build:
+      context: .
+      dockerfile: src/Dockerfile
+    volumes:
+      - ./src:/app
+      - ./data:/app/data
+    env_file:
+      - .env
+    environment:
+      - PYTHONPATH=/app
+    depends_on:
+      - redis
+      - clickhouse
+    restart: always
+
 
   # grafana:
   #   image: grafana/grafana-oss:latest

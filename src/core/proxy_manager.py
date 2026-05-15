@@ -1,9 +1,10 @@
-import asyncio
 import logging
 
-import httpx
 import time
 from typing import Literal, get_args
+from urllib.parse import urlparse
+
+from core.schemas import ProxyData
 
 
 logger = logging.getLogger(__name__)
@@ -25,9 +26,27 @@ class ProxyManager:
 			self.key_pattern.format(version=version, status="cooldown")
 		)
 
-	async def get_proxy(self, version: ProxyVersion) -> str:
+	def _url_to_dict(self, proxy_url: str) -> ProxyData:
+		"""Превращает URL прокси в ProxyData"""
+		parsed = urlparse(proxy_url)
+		server = f"{parsed.scheme}://{parsed.hostname}:{parsed.port}"
+		logger.info(f'{server}, {parsed.username}, {parsed.password}')
+		return {
+			"server": server,
+			"username": parsed.username or "",
+			"password": parsed.password or ""
+		}
+
+	async def get_proxy_data(self, version: ProxyVersion) -> ProxyData:
 		"""
-		Получить прокси (IPv4 или IPv6)
+		Получить прокси объектом ProxyData (для Playwright)
+		"""
+		proxy_url = await self.get_proxy_url(version)
+		return self._url_to_dict(proxy_url)
+
+	async def get_proxy_url(self, version: ProxyVersion) -> str:
+		"""
+		Получить прокси (IPv4 или IPv6) формата: http://user:pass@ip:port
 		Если прокси нет -> воркер ждет
 		"""
 		ready_key, _ = self._get_keys(version)

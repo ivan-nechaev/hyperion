@@ -34,8 +34,6 @@ class Settings(BaseSettings):
 	RETRY_DELAY: float
 
 	# Прокси и куки
-	COOKIE_LIFETIME_HOURS: int
-	USER_AGENT_VERSION: str
 	PROXY_COOLDOWN_SECONDS: int
 
 	# Телеграм бот

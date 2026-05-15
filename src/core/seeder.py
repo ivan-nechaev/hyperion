@@ -2,13 +2,13 @@ import logging
 from pathlib import Path
 from typing import get_args
 
-from src.core.proxy_manager import ProxyManager, ProxyVersion
+from core.proxy_manager import ProxyManager, ProxyVersion
 
 
 logger = logging.getLogger(__name__)
 class ProxySeeder:
 	def __init__(self, manager: ProxyManager, data_dir: str = "data/proxies"):
-		self.manager = manager,
+		self.manager = manager
 		self.data_dir = Path(data_dir)
 	
 	async def seed_from_files(self, overwrite: bool = True):
@@ -20,7 +20,7 @@ class ProxySeeder:
 			file_path = self.data_dir / f"proxies_{version}.txt"
 
 			if not file_path.exists():
-				logger.warging(f"Файл {file_path} не найден. Пропускаем {version} прокси.")
+				logger.warning(f"Файл {file_path} не найден. Пропускаем {version} прокси.")
 				continue
 				
 			#Читаем и чистим строки
