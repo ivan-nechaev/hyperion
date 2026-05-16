@@ -8,7 +8,7 @@ services:
   clickhouse:
     image: clickhouse/clickhouse-server:latest
     ports:
-      - "8123:8123"
+      - "8123:8123" #HTTP для графана 
       - "9000:9000"
     environment:
       - CLICKHOUSE_USER=${CH_USER}
@@ -18,7 +18,93 @@ services:
       - ./data/clickhouse:/var/lib/clickhouse
     restart: always
 
-  app:
+  # app:
+  #   build:
+  #     context: .
+  #     dockerfile: src/Dockerfile
+  #   volumes:
+  #     - ./src:/app
+  #     - ./data:/app/data
+  #   env_file:
+  #     - .env
+  #   environment:
+  #     - PYTHONPATH=/app
+  #   depends_on:
+  #     - redis
+  #     - clickhouse
+  #   restart: always
+
+
+  grafana:
+    image: grafana/grafana-oss:latest
+    user: "0"
+    ports:
+      - "3000:3000"
+    environment:
+      - GF_INSTALL_PLUGINS=${GF_PLUGINS}
+      - GF_SECURITY_ADMIN_PASSWORD=${GF_ADMIN_PASSWORD}
+    volumes:
+      - ./data/grafana:/var/lib/grafana
+    depends_on: 
+      - clickhouse
+    restart: always
+
+  loki:
+    image: grafana/loki:latest
+    user: "0"
+    ports:
+      - "3100:3100"
+    command: -config.file=/etc/loki/local-config.yaml
+    restart: always
+
+  promtail:
+    image: grafana/promtail:latest
+    volumes:
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./promtail-config.yaml:/etc/promtail/config.yml
+    command: -config.file=/etc/promtail/config.yml
+    depends_on:
+      - loki
+    restart: always
+
+
+  # Воркеры
+  orchestrator:
+    build:
+      context: .
+      dockerfile: src/Dockerfile
+    container_name: hyperion_orchestrator
+    volumes:
+      - ./src:/app
+      - ./data:/app/data
+    env_file:
+      - .env
+    environment:
+      - PYTHONPATH=/app
+    command: python main.py --worker orchestrator
+    depends_on:
+      - redis
+    restart: always
+
+  scout:
+    build:
+      context: .
+      dockerfile: src/Dockerfile
+    container_name: hyperion_scout
+    volumes:
+      - ./src:/app
+      - ./data:/app/data
+    env_file:
+      - .env
+    environment:
+      - PYTHONPATH=/app
+    command: python main.py --worker scout
+    depends_on:
+      - redis
+    restart: always
+
+  splitter:
     build:
       context: .
       dockerfile: src/Dockerfile
@@ -29,19 +115,26 @@ services:
       - .env
     environment:
       - PYTHONPATH=/app
+    command: python main.py --worker splitter
     depends_on:
       - redis
       - clickhouse
     restart: always
 
-
-  # grafana:
-  #   image: grafana/grafana-oss:latest
-  #   user: "0"
-  #   ports:
-  #     - "3000:3000"
+  # enricher:
+  #   build:
+  #     context: .
+  #     dockerfile: src/Dockerfile
+  #   container_name: hyperion_enricher
   #   volumes:
-  #     - ./data/grafana:/var/lib/grafana
-  #   depends_on: 
+  #     - ./src:/app
+  #     - ./data:/app/data
+  #   env_file:
+  #     - .env
+  #   environment:
+  #     - PYTHONPATH=/app
+  #   command: python main.py --worker enricher
+  #   depends_on:
+  #     - redis
   #     - clickhouse
   #   restart: always

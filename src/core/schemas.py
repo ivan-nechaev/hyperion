@@ -1,4 +1,4 @@
-from typing import TypedDict
+from typing import Literal, TypedDict
 
 class SessionData(TypedDict):
 	"""Данные сессии: cookies, user_agent"""
@@ -10,3 +10,5 @@ class ProxyData(TypedDict):
 	server: str
 	username: str
 	password: str
+
+ProxyVersion = Literal["IPv4", "IPv6"]

@@ -1,20 +1,20 @@
+import asyncio
 import logging
 
 import time
 from typing import Literal, get_args
 from urllib.parse import urlparse
 
-from core.schemas import ProxyData
+from core.schemas import ProxyData, ProxyVersion
 
 
 logger = logging.getLogger(__name__)
-ProxyVersion = Literal["IPv4", "IPv6"]
 
 
 
 from redis import asyncio as aioredis
 class ProxyManager:
-	def __init__(self, redis: aioredis.Redis, cooldown_sec: int):
+	def __init__(self, redis: aioredis.Redis, cooldown_sec: int = 300):
 		self.redis = redis
 		self.cooldown_sec = cooldown_sec
 		self.key_pattern = "proxies:{version}:{status}"
@@ -99,3 +99,14 @@ class ProxyManager:
 
 		logger.info(f"{version}: {len(expired_proxy)} вернулись в строй по таймеру.")
 
+	async def start_maintenance_loop(self, interval_sec: int = 30):
+		"""
+		Бесконечный цикл поддержки пула прокси
+		"""
+		logger.info("Фоновый мониторинг пула прокси запущен")
+		while True:
+			try:
+				await self.restore_all_versions()
+				await asyncio.sleep(interval_sec)
+			except Exception as e:
+				logger.error(f"Ошибка в цикле мониторинга пула прокси: {e}")

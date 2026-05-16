@@ -6,7 +6,7 @@ from playwright.async_api import async_playwright
 from playwright_stealth import Stealth
 
 from core.proxy_manager import ProxyManager
-from core.schemas import SessionData
+from core.schemas import ProxyVersion, SessionData
 
 if TYPE_CHECKING:
 	from core.session_manager import SessionManager
@@ -16,6 +16,7 @@ logger = logging.getLogger(__name__)
 class SessionGenerator:
 	def __init__(self, proxy_manager: ProxyManager):
 		self.proxy_manager = proxy_manager
+		self.proxy_version: ProxyVersion = "IPv4"
 
 	async def generate_batch(self, count: int, session_manager: "SessionManager"):
 		"""Создает определенное количество сессий и добавляет в менеджер"""
@@ -24,7 +25,7 @@ class SessionGenerator:
 				
 				for _ in range(count):
 					try:
-						proxy_url = await self.proxy_manager.get_proxy_url('IPv6') #IPv6 достаточно
+						proxy_url = await self.proxy_manager.get_proxy_url(self.proxy_version) #IPv6 достаточно
 						proxy = self.proxy_manager._url_to_dict(proxy_url) 
 						browser = await p.chromium.launch(
 							headless=True, 
@@ -53,10 +54,10 @@ class SessionGenerator:
 							await session_manager.add_session(data)
 						else: 
 							logger.warning('Не удалось получить x_wbaas_token')
-							self.proxy_manager.report_failure(proxy, version='IPv6')
+							await self.proxy_manager.report_failure(proxy, version=self.proxy_version)
 							continue
 					finally:
-						await self.proxy_manager.put_back(proxy_url, version='IPv6')
+						await self.proxy_manager.put_back(proxy_url, version=self.proxy_version)
 						if browser:
 							await browser.close()
 						await page.close()

@@ -1,77 +1,94 @@
-import asyncio
+import argparse
 import logging
-from core.seeder import ProxySeeder
-from core.proxy_manager import ProxyManager
-from redis import asyncio as aioredis
 
+import asyncio
+from redis.asyncio import Redis
+
+from core.proxy_manager import ProxyManager
+from core.seeder import ProxySeeder
 from core.session_generator import SessionGenerator
 from core.session_manager import SessionManager
+from workers.catalog_scout import CatalogScout
+from workers.catalog_splitter import CatalogSplitter
 
-# Логирование
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s [%(levelname)s] %(name)s: %(message)s'
-)
+
 logger = logging.getLogger(__name__)
 
 
 
-async def session_maintainer_task(session_manager: SessionManager):
-    """Фоновая задача, которая следит за баком с сессиями"""
-    logger.info("⚙️ Фоновый монитор сессий запущен.")
-    while True:
-        try:
-            await session_manager.maintain_pool()
-        except Exception as e:
-            logger.error(f"❌ Ошибка в цикле мониторинга: {e}")
-        
-        # Проверяем каждые 30 секунд. 
-        # Если сессий мало — запустится генератор, если норма — просто поспит.
-        await asyncio.sleep(30)
+async def run_orchestrator(redis: Redis):
+	"""Заливает прокси и запускает фоновые задачи"""
+	logger.info("Запуск оркестратора...")
+	
+	# Компоненты управления
+	proxy_manager = ProxyManager(redis, cooldown_sec=300)
+	session_generator = SessionGenerator(proxy_manager)
+	session_manager = SessionManager(
+		redis=redis,
+		generator=session_generator,
+		target_limit=30
+	)
+
+	#Заливаем прокси в Redis
+	seeder = ProxySeeder(proxy_manager)
+	await seeder.seed_from_files(overwrite=True)
+
+	#Запускаем фоновые задачи
+	session_task = asyncio.create_task(session_manager.start_maintenance_loop(interval_sec=30))
+	proxy_task = asyncio.create_task(proxy_manager.start_maintenance_loop(interval_sec=60))
+	maintainer_tasks = [session_task, proxy_task]
+
+	try:
+		while True: await asyncio.sleep(3600)
+	except asyncio.CancelledError:
+		logger.info("Получен сигнал остановки оркестратора. Завершаем...")
+	finally:
+		logger.info("Очистка ресурсов: отмена фоновых задач")
+
+		for task in maintainer_tasks:
+			if not task.done(): task.cancel()
+
+		await asyncio.gather(*maintainer_tasks, return_exceptions=True)
+		logger.info("Все фоновые процессы оркестратора остановлены. Выход...")
 
 
-async def bootstrap():
-    try:
-        # 1. Подключаемся к Redis
-        redis = await aioredis.from_url("redis://redis:6379")
+async def main():
+	# Аргументы командной строки
+	parser = argparse.ArgumentParser(description="Hyperion Parser CLI Pipeline")
+	parser.add_argument(
+			'--worker', 
+			type=str, 
+			required=True, 
+			choices=['orchestrator', 'scout', 'splitter', 'enricher'],
+			help="Какую роль или воркера запустить в этом контейнере"
+	)
+	args = parser.parse_args()
 
-        # 2. Создаем компонентыы
-        proxy_manager = ProxyManager(redis, cooldown_sec=300)
-
-        session_generator = SessionGenerator(proxy_manager)
-        session_manager = SessionManager(
-            redis=redis,
-            generator=session_generator,
-            target_limit=10
-        )
-        
-
-        # 2. Заливаем прокси
-        seeder = ProxySeeder(proxy_manager)
-        await seeder.seed_from_files(overwrite=True)
-        
-        # 3. Создаем сессии
-        maintainer_task = asyncio.create_task(session_maintainer_task(session_manager))
-
-        while True:
-            current_sessions = await session_manager.redis.llen(session_manager.ready_key)
-            logger.info(f"📊 Текущее состояние пула сессий: {current_sessions}/10")
-
-            await asyncio.sleep(5)
-        
-        # 3. Воркеры
-        print("Система инициализирована и готова к работе.")
-    except asyncio.CancelledError:
-         logger.info("Получен сигнал на остановку...")
-    
-    except Exception as e:
-         print(f"Критическая ошибка при запуске: {e}")
-    finally:
-         await redis.aclose()
-         logger.info("Ресурсы очищены. Выход.")
+	redis = await Redis.from_url("redis://redis:6379")
+	proxy_manager = ProxyManager(redis)
+	session_manager = SessionManager(redis)
+	try:
+		if args.worker == 'orchestrator':
+			await run_orchestrator(redis)
+		elif args.worker == 'scout':
+				worker = CatalogScout(redis=redis, proxy_manager=proxy_manager)
+				await worker.run()
+		elif args.worker == 'splitter':
+				worker = CatalogSplitter(redis=redis, proxy_manager=proxy_manager, session_manager=session_manager)
+				await worker.run()
+				
+		elif args.worker == 'enricher':
+				await asyncio.sleep(5)
+		
+	except asyncio.CancelledError:
+			logger.info(f"Получен сигнал отмены для роли [{args.worker}]. Завершение...")
+	except Exception as e:
+			logger.critical(f"Критическая ошибка в работе роли [{args.worker}]: {e}")
+	finally:
+			await redis.aclose()
 
 if __name__ == "__main__":
-    try:
-        asyncio.run(bootstrap())
-    except KeyboardInterrupt:
-        pass
+	try:
+		asyncio.run(main())
+	except KeyboardInterrupt:
+		pass
