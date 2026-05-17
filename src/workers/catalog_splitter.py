@@ -135,10 +135,17 @@ class CatalogSplitter(BaseWorker):
 		]
 
 		pages_results = await asyncio.gather(*tasks)
+
+		failed_count = 0
 		for page_skus in pages_results:
 			if page_skus:
 				all_skus.extend(page_skus)
-		
+			else:
+				failed_count += 1
+
+		if failed_count > 0:
+			logger.warning(f"[METRIC_PAGES] category='{category_name}' total_pages={max_pages} failed_pages={failed_count}")
+
 		if all_skus:
 			raw_ids = [str(sku) for sku in all_skus]
 			await self.redis.rpush("tasks:enrich", *raw_ids)
