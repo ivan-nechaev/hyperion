@@ -106,7 +106,9 @@ class CatalogSplitter(BaseWorker):
 					else:
 						await self.proxy_manager.put_back(proxy_url, self.proxy_version)
 			if session:
+				if not is_failed:
 					await self.session_manager.add_session(session)
+				pass
 
 	async def _fetch_single_page(self, page: int, base_params: dict, client: httpx.AsyncClient) -> list:
 		"""Метод для скачивания конкретной страницы"""
