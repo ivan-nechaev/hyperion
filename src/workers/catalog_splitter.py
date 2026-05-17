@@ -71,7 +71,8 @@ class CatalogSplitter(BaseWorker):
 				if res.status_code != 200:
 					logger.error(f"[Splitter] WB вернул статус {res.status_code}")
 					if proxy_url:
-						is_failed = True
+						if res.status_code == 498:
+							is_failed = True
 						await self._return_task_to_queue(task_data)
 					return 
 				

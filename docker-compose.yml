@@ -97,7 +97,6 @@ services:
     build:
       context: .
       dockerfile: src/Dockerfile
-    container_name: hyperion_orchestrator
     volumes:
       - ./src:/app
       - ./data:/app/data

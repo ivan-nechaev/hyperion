@@ -54,7 +54,7 @@ class SessionGenerator:
 							await session_manager.add_session(data)
 						else: 
 							logger.warning('Не удалось получить x_wbaas_token')
-							await self.proxy_manager.report_failure(proxy, version=self.proxy_version)
+							await self.proxy_manager.report_failure(proxy_url, version=self.proxy_version)
 							continue
 					finally:
 						await self.proxy_manager.put_back(proxy_url, version=self.proxy_version)
