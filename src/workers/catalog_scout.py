@@ -6,6 +6,7 @@ from redis import Redis
 
 from core.base_worker import BaseWorker
 from core.proxy_manager import ProxyManager
+from core.schemas import CatalogTask
 
 
 class CatalogScout(BaseWorker):
@@ -66,10 +67,11 @@ class CatalogScout(BaseWorker):
 		search_query = node.get("searchQuery")
 
 		if not childs and url and search_query: #Категория дочерняя и готова к парсингу
-			start_task = {
+			start_task: CatalogTask = {
 				"category_name": node.get("name", "Unknown"),
 				"url": url,
 				"search_query": search_query,
+				"pages": None,
 				"price_min": 1,
 				"price_max": 1_000_000
 			}

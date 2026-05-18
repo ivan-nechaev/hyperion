@@ -2,12 +2,14 @@ import asyncio
 import json
 import logging
 import math
+import random
 
 import httpx
 from redis import Redis
 
 from core.base_worker import BaseWorker
 from core.proxy_manager import ProxyManager
+from core.schemas import CatalogTask, SessionData
 from core.session_manager import SessionManager
 
 logger = logging.getLogger(__name__)
@@ -24,49 +26,33 @@ class CatalogSplitter(BaseWorker):
 		self.search_url = "https://www.wildberries.ru/__internal/u-search/exactmatch/ru/common/v18/search"
 
 
-	async def process_task(self, task_data: dict):
+
+	async def process_task(self, task_data: CatalogTask):
 		category_name = task_data["category_name"]
 		search_query = task_data["search_query"]
 		price_min = task_data["price_min"]
 		price_max = task_data["price_max"]
+		pages_to_fetch = task_data.get("pages")
 
 		logger.info(f"Проверяю [{category_name}] ({price_min} - {price_max} руб.)")
 
-		params = {
-			"ab_testing": "false",
-			"appType": 64,
-			"autoselectFilters": "false",
-			"curr": "rub",
-			"dest": 1259570983,  
-			"hide_vflags": 4294967296,
-			"inheritFilters": "false",
-			"lang": "ru",
-			"locale": "ru",
-			"query": search_query,
-			"resultset": "catalog",
-			"scale": 5,
-			"spp": 30,
-			"suppressSpellcheck": "false",
-			"limit": 300,        
-			"page": 1,
-			"priceU": f"{price_min * 100};{price_max * 100}" 
-		}
 
 		proxy_url = await self.proxy_manager.get_proxy_url(self.proxy_version)
 		session = await self.session_manager.get_session()
 
-		headers = {
-			"Accept": "*/*",
-			"Cookie": session["cookies"],
-			"User-Agent": session["user_agent"],
-			"X-Requested-With": "XMLHttpRequest",
-			"Referer": "https://www.wildberries.ru/"
-    }
+		params = self._build_params(task_data)
+		headers = self._build_headers(session)
+
 
 		is_failed = False
 
 		try:
 			async with httpx.AsyncClient(proxy=proxy_url, headers=headers, timeout=15) as client:
+				#Точечная докачка страниц
+				if isinstance(pages_to_fetch, list):
+					await self._collect_ids(task_data, client)
+					return
+
 				res = await client.get(self.search_url, params=params)
 				if res.status_code != 200:
 					logger.error(f"[Splitter] WB вернул статус {res.status_code}")
@@ -93,7 +79,11 @@ class CatalogSplitter(BaseWorker):
 				
 				else:
 					if total > 0:
-						await self._collect_ids(category_name, total, params, client)
+						max_pages = min(34, math.ceil(total / 300))
+						task_data["pages"] = list(range(1, max_pages+1))
+
+
+						await self._collect_ids(task_data, client)
 					else:
 						logger.debug(f"[{category_name}] Пусто...")
 		except Exception as e:
@@ -116,44 +106,101 @@ class CatalogSplitter(BaseWorker):
 		page_params = {**base_params, "page": page}
 		try:
 			res = await client.get(self.search_url, params=page_params)
+			data = res.json()
+
 			if res.status_code == 200:
-				products = res.json().get("products", [])
+				products = data.get("products", [])
 				return [prod["id"] for prod in products if "id" in prod]
+
+			if "page param malformed" in data.get("error", ""):
+				logger.debug(f"Конец каталога на странице {page}.")
+				return []
+
+			return None
 		except Exception:
 			logger.warning(f"Произошла ошибка при получении страницы")
 			pass
-		return []
+			return None
 
 
-	async def _collect_ids(self, category_name: str, total: int, base_params: dict, client: httpx.AsyncClient):
-		max_pages = math.ceil(total / 300)
+	async def _collect_ids(self, task_data: CatalogTask, client: httpx.AsyncClient):
+		category_name = task_data["category_name"]
+		pages_to_fetch = task_data["pages"]
+		base_params = self._build_params(task_data)
 
-		all_skus = []
-		if max_pages > 0:
-			logger.info(f"[{category_name}] Всего скачиваю страниц: {max_pages}")
-		
-		tasks = [
-			self._fetch_single_page(page, base_params, client) 
-			for page in range(1, max_pages + 1)
-		]
+		sem = asyncio.Semaphore(5) #Чтобы не спалиться, когда делаю на сервере. (Он отправляет сразу овер много запросов)
 
+		async def sem_fetch(page: int):
+			async with sem:
+				await asyncio.sleep(random.uniform(0.02, 0.12))
+				return await self._fetch_single_page(page, base_params, client)
+
+		tasks = [sem_fetch(page) for page in pages_to_fetch]
 		pages_results = await asyncio.gather(*tasks)
 
-		failed_count = 0
-		for page_skus in pages_results:
-			if page_skus:
+		failed_pages = []
+		all_skus = []
+
+		for page_num, page_skus in zip(pages_to_fetch, pages_results):
+			if page_skus is not None:
 				all_skus.extend(page_skus)
 			else:
-				failed_count += 1
+				failed_pages.append(page_num)
 
+		failed_count = len(failed_pages)
 		if failed_count > 0:
-			logger.warning(f"[METRIC_PAGES] category='{category_name}' total_pages={max_pages} failed_pages={failed_count}")
+			logger.warning(f"[METRIC_PAGES] category='{category_name}' failed_pages={failed_count}")
+
+			task_data["pages"] = failed_pages
+			await self._return_task_to_queue(task_data)
 
 		if all_skus:
 			raw_ids = [str(sku) for sku in all_skus]
 			await self.redis.rpush("tasks:enrich", *raw_ids)
 			logger.info(f"[Splitter] Собрано и отправлено {len(raw_ids)} ID в 'tasks:enrich' для [{category_name}]")
 	
-	async def _return_task_to_queue(self, task_data: dict):
-		await asyncio.sleep(1) #Чтобы не долбить вб быстрыми рестартами
-		await self.redis.rpush(self.queue_name, json.dumps(task_data))
+
+
+	async def _return_task_to_queue(self, task_data: CatalogTask):
+		async def _delayed_push():
+			await asyncio.sleep(1) #Чтобы не долбить вб быстрыми рестартами
+			await self.redis.rpush(self.queue_name, json.dumps(task_data))
+
+		asyncio.create_task(_delayed_push())
+
+
+
+
+
+	def _build_params(self, task_data: CatalogTask) -> dict:
+		"""Получить параметры запроса к вб"""
+		return {
+			"ab_testing": "false",
+			"appType": 64,
+			"autoselectFilters": "false",
+			"curr": "rub",
+			"dest": 1259570983,  
+			"hide_vflags": 4294967296,
+			"inheritFilters": "false",
+			"lang": "ru",
+			"locale": "ru",
+			"query": task_data['search_query'],
+			"resultset": "catalog",
+			"scale": 5,
+			"spp": 30,
+			"suppressSpellcheck": "false",
+			"limit": 300,        
+			"page": 1,
+			"priceU": f"{task_data['price_min'] * 100};{task_data['price_max'] * 100}" 
+		}
+	
+	def _build_headers(self, session: SessionData) -> dict:
+		"""Получить headers зароса"""
+		return {
+			"Accept": "*/*",
+			"Cookie": session["cookies"],
+			"User-Agent": session["user_agent"],
+			"X-Requested-With": "XMLHttpRequest",
+			"Referer": "https://www.wildberries.ru/"
+    }
+	
