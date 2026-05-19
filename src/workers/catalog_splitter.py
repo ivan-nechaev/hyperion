@@ -86,6 +86,8 @@ class CatalogSplitter(BaseWorker):
 						await self._collect_ids(task_data, client)
 					else:
 						logger.debug(f"[{category_name}] Пусто...")
+		except httpx.ConnectTimeout:
+			logger.warning(f"[Splitter] Время подключения истекло.")
 		except Exception as e:
 			logger.error(f"[Splitter] Ошибка в категории {category_name}: {e}", exc_info=True)
 			is_failed = True
