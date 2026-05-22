@@ -29,7 +29,6 @@ class CatalogSplitter(BaseWorker):
 
 	async def process_task(self, task_data: CatalogTask):
 		category_name = task_data["category_name"]
-		search_query = task_data["search_query"]
 		price_min = task_data["price_min"]
 		price_max = task_data["price_max"]
 		pages_to_fetch = task_data.get("pages")
@@ -45,7 +44,6 @@ class CatalogSplitter(BaseWorker):
 
 
 		is_failed = False
-
 		try:
 			async with httpx.AsyncClient(proxy=proxy_url, headers=headers, timeout=15) as client:
 				#Точечная докачка страниц
@@ -72,8 +70,8 @@ class CatalogSplitter(BaseWorker):
 					task_left = {**task_data, "price_min": price_min, "price_max": mid_price}
 					task_right = {**task_data, "price_min": mid_price+1, "price_max": price_max}
 
-					await self.redis.rpush(self.queue_name, json.dumps(task_left))
-					await self.redis.rpush(self.queue_name, json.dumps(task_right))
+					await self.redis.sadd(self.queue_name, json.dumps(task_left))
+					await self.redis.sadd(self.queue_name, json.dumps(task_right))
 
 					logger.info(f"[{category_name}] Роняем лимит ({total} > 10к). Дробим цены.")
 				
@@ -158,7 +156,7 @@ class CatalogSplitter(BaseWorker):
 
 		if all_skus:
 			raw_ids = [str(sku) for sku in all_skus]
-			await self.redis.rpush("tasks:enrich", *raw_ids)
+			await self.redis.sadd("tasks:enrich", *raw_ids)
 			logger.info(f"[Splitter] Собрано и отправлено {len(raw_ids)} ID в 'tasks:enrich' для [{category_name}]")
 	
 
@@ -166,7 +164,7 @@ class CatalogSplitter(BaseWorker):
 	async def _return_task_to_queue(self, task_data: CatalogTask):
 		async def _delayed_push():
 			await asyncio.sleep(1) #Чтобы не долбить вб быстрыми рестартами
-			await self.redis.rpush(self.queue_name, json.dumps(task_data))
+			await self.redis.sadd(self.queue_name, json.dumps(task_data))
 
 		asyncio.create_task(_delayed_push())
 
