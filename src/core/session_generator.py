@@ -22,17 +22,24 @@ class SessionGenerator:
 		"""Создает определенное количество сессий и добавляет в менеджер"""
 		try:
 			async with async_playwright() as p:
-				
+				browser = await p.chromium.launch(
+					headless=True, 
+					args=["--no-sandbox", "--disable-setuid-sandbox", "--disable-dev-shm-usage"] #чтобы не падало от нехватки памяти
+				)
+
 				for _ in range(count):
+					context = None
+					page = None
+					proxy_url = None
+					is_failled = False
 					try:
-						proxy_url = await self.proxy_manager.get_proxy_url(self.proxy_version) #IPv6 достаточно
-						proxy = self.proxy_manager._url_to_dict(proxy_url) 
-						browser = await p.chromium.launch(
-							headless=True, 
-							proxy=proxy
-						)
+						proxy_url = await self.proxy_manager.get_proxy_url(self.proxy_version)
+						proxy = self.proxy_manager._url_to_dict(proxy_url)
+
+
 						context = await browser.new_context(
-							user_agent=USER_AGENT
+							user_agent=USER_AGENT,
+							proxy=proxy
 						)
 
 						page = await context.new_page()
@@ -54,13 +61,21 @@ class SessionGenerator:
 							await session_manager.add_session(data)
 						else: 
 							logger.warning('Не удалось получить x_wbaas_token')
-							await self.proxy_manager.report_failure(proxy_url, version=self.proxy_version)
 							continue
+					except Exception as inner_e:
+						logger.error(f"Ошибка при генерации одной сессии: {inner_e}")
+						is_failled = True
+
 					finally:
-						await self.proxy_manager.put_back(proxy_url, version=self.proxy_version)
-						if browser:
-							await browser.close()
-						await page.close()
+						if proxy_url: 
+							if not is_failled: 
+								await self.proxy_manager.put_back(proxy_url, version=self.proxy_version)
+							else: 
+								await self.proxy_manager.report_failure(proxy_url, version=self.proxy_version)
+						if page: await page.close()
+						if context: await context.close()
+			if browser:
+				await browser.close()
 
 		except Exception as e:
 			logger.error(f"Ошибка при генерации пачки сессии: {e}")

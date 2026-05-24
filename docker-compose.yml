@@ -92,10 +92,11 @@ services:
       - "9090:9090"
 
   # Воркеры
-  orchestrator:
+  manager:
     build:
       context: .
       dockerfile: src/Dockerfile
+      shm_size: '1gb'
     volumes:
       - ./src:/app
       - ./data:/app/data
@@ -103,7 +104,7 @@ services:
       - .env
     environment:
       - PYTHONPATH=/app
-    command: python main.py --worker orchestrator
+    command: python main.py --worker manager
     depends_on:
       - redis
     restart: always

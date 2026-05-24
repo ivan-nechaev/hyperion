@@ -17,12 +17,9 @@ from workers.enricher import Enricher
 
 
 logger = logging.getLogger(__name__)
-
-
-
-async def run_orchestrator(redis: Redis):
+async def run_manager(redis: Redis):
 	"""Заливает прокси и запускает фоновые задачи"""
-	logger.info("Запуск оркестратора...")
+	logger.info("Запуск менеджера...")
 	
 	# Компоненты управления
 	proxy_manager = ProxyManager(redis, cooldown_sec=300)
@@ -30,7 +27,7 @@ async def run_orchestrator(redis: Redis):
 	session_manager = SessionManager(
 		redis=redis,
 		generator=session_generator,
-		target_limit=30
+		target_limit=100
 	)
 
 	#Заливаем прокси в Redis
@@ -42,14 +39,14 @@ async def run_orchestrator(redis: Redis):
 	await wb_basket_router.update_routes()
 
 	#Запускаем фоновые задачи
-	session_task = asyncio.create_task(session_manager.start_maintenance_loop(interval_sec=30))
+	session_task = asyncio.create_task(session_manager.start_maintenance_loop(interval_sec=15))
 	proxy_task = asyncio.create_task(proxy_manager.start_maintenance_loop(interval_sec=60))
 	maintainer_tasks = [session_task, proxy_task]
 
 	try:
 		while True: await asyncio.sleep(3600)
 	except asyncio.CancelledError:
-		logger.info("Получен сигнал остановки оркестратора. Завершаем...")
+		logger.info("Получен сигнал остановки менеджера. Завершаем...")
 	finally:
 		logger.info("Очистка ресурсов: отмена фоновых задач")
 
@@ -57,7 +54,7 @@ async def run_orchestrator(redis: Redis):
 			if not task.done(): task.cancel()
 
 		await asyncio.gather(*maintainer_tasks, return_exceptions=True)
-		logger.info("Все фоновые процессы оркестратора остановлены. Выход...")
+		logger.info("Все фоновые процессы менеджера остановлены. Выход...")
 
 
 async def main():
@@ -67,7 +64,7 @@ async def main():
 			'--worker', 
 			type=str, 
 			required=True, 
-			choices=['orchestrator', 'scout', 'splitter', 'enricher'],
+			choices=['manager', 'scout', 'splitter', 'enricher'],
 			help="Какую роль или воркера запустить в этом контейнере"
 	)
 	args = parser.parse_args()
@@ -79,8 +76,8 @@ async def main():
 	
 
 	try:
-		if args.worker == 'orchestrator':
-			await run_orchestrator(redis)
+		if args.worker == 'manager':
+			await run_manager(redis)
 		elif args.worker == 'scout':
 			worker = CatalogScout(redis=redis, proxy_manager=proxy_manager)
 			await worker.run()
