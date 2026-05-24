@@ -35,7 +35,7 @@ class CatalogSplitter(BaseWorker):
 
 		logger.info(f"Проверяю [{category_name}] ({price_min} - {price_max} руб.)")
 
-
+	
 		proxy_url = await self.proxy_manager.get_proxy_url(self.proxy_version)
 		session = await self.session_manager.get_session()
 

@@ -3,7 +3,8 @@ import json
 import logging
 import random
 
-import httpx
+from curl_cffi import AsyncSession, Response
+
 from redis import Redis
 
 from core.base_worker import BaseWorker
@@ -33,7 +34,6 @@ class Enricher(BaseWorker):
 		self.session_manager = session_manager
 
 		self.buffer_products = []
-		self.buffer_metrics = []
 
 		self.BATCH_SIZE_API = 100
 		self.BATCH_SIZE_DB = 5_000
@@ -76,54 +76,48 @@ class Enricher(BaseWorker):
 
 	async def process_task(self, skus_batch: list[int]):
 		proxy = await self.proxy_manager.get_proxy_url(self.proxy_version)
+		proxies = {"http": proxy, "https": proxy}
 		session = await self.session_manager.get_session()
 		is_failed = False
-
+		
 		try:
-			async with httpx.AsyncClient(proxy=proxy) as client:
-				detail_json, cards_dict = await self.fetch_cards_data(client, session, skus_batch)
-				
-				if detail_json is None:
-					raise ValueError("Пустой ответ от вб")
+			async with AsyncSession(proxies=proxies, impersonate="chrome120", timeout=15.0) as client:
+				success_skus, failed_skus = await self.fetch_cards_data(client, session, skus_batch)
+				logger.warning(failed_skus)
+				#Скидываем хорошие карточки в буфер
+				if success_skus:
+					self.buffer_products.extend(success_skus)
 
-				products = detail_json.get("products", [])
-				for prod in products:
-					sku = prod.get("id")
+				#Возвращаем сломанные артикулы в enrich очередь
+				if failed_skus:
+					await self._return_skus_to_queue(failed_skus)
 
-					card_meta = cards_dict.get(sku, {}) if cards_dict else {}
-
-					raw_combined = {
-						"pulse_data": prod,
-						"meta_data": card_meta
-					}
-
-					#Сериализуем в строку для кликхауса
-					raw_json_str = json.dumps(raw_combined, ensure_ascii=False)
-
-					status = "ok" if card_meta else "partial"
-					self.buffer_products.append([sku, raw_json_str, status])
-
+				#Если буфер переполнил, скидываем все в кликхаус
 				if len(self.buffer_products) >= self.BATCH_SIZE_DB:
-					await self._flush_to_db()
+					asyncio.create_task(self._flush_to_db())
+
 		except Exception as e:
 			is_failed = True
 			logger.error(f'[Enricher] Критическая ошибка: {e}')
 			await self._return_skus_to_queue(skus_batch)
 		finally:
 			if proxy:
-				await self.proxy_manager.put_back(proxy, self.proxy_version)
+				if not is_failed:
+					await self.proxy_manager.put_back(proxy, self.proxy_version)
+				else:
+					await self.proxy_manager.report_failure(proxy, self.proxy_version)
 			if session and not is_failed:
 				await self.session_manager.add_session(session)
 
 
 
-	async def _fetch_single_card(self, client: httpx.AsyncClient, sku: int):
+	async def _fetch_single_card(self, client: AsyncSession, sku: int):
 		"""Запрос для получения card.json"""
 		url = await self.basket_router.get_card_url(sku)
 		try:
 			res = await client.get(url, timeout=3)
 			if res.status_code == 200:
-				data = json.loads(res.read())
+				data = res.json()
 				return {
 					"sku": sku,
 					"description": data.get("description", ''),
@@ -134,9 +128,12 @@ class Enricher(BaseWorker):
 		except Exception:
 			return None
 
-	async def fetch_cards_data(self, client: httpx.AsyncClient, session: SessionData, skus: list[int]):
+	async def fetch_cards_data(self, client: AsyncSession, session: SessionData, skus: list[int]):
 		"""Сбор всех данных пачки: 1 на весь пакет + отдельно на каждый card.json"""
 		headers = self._build_headers(session)
+		success_skus = []
+		failed_skus = []
+		
 		try:
 			nm_param = ';'.join(map(str, skus))
 			detail_url = f"https://www.wildberries.ru/__internal/u-card/cards/v4/detail?appType=1&curr=rub&dest=1259570991&spp=30&hide_vflags=4294967296&ab_testing=false&lang=ru&nm={nm_param}"
@@ -154,22 +151,37 @@ class Enricher(BaseWorker):
 				return_exceptions=True
 			)
 
-			detail_res = cards_result[0] #Результат общего запроса
+			detail_res = cards_result[0] # Результат общего запроса
 			cards_data = cards_result[1:] #Результаты одиночный запросов
 
-			if isinstance(detail_res, httpx.Response) and detail_res.status_code == 200:
-				detail_json = json.loads(detail_res.read())
+			#Если общий запрос упал
+			if not isinstance(detail_res, Response) or detail_res.status_code != 200:
+				status = getattr(detail_res, "status_code", type(detail_res).__name__)
+				raise ValueError(f"Ошибка получения detail. Код: {status}")
+			
+			products = detail_res.json().get("products", [])
+			cards_dict = {item["sku"]: item for item in cards_data if isinstance(item, dict)}
+			
+			#склейка и фильтрация
+			for prod in products:
+				sku  = prod.get("id")
+				if not sku:
+					logger.warning('sku нет')
+					continue
+				
+				try: 
+					card_meta = cards_dict.get(sku, {})
+					status = 'ok' if card_meta else "partial"
+					raw_json = json.dumps({"pulse_data": prod, "meta_data": card_meta}, ensure_ascii=False)
+					success_skus.append([sku, raw_json, status])
 
-				cards_dict = {
-					item["sku"]: item
-					for item in cards_data
-					if isinstance(item, dict)
-				}
-				return detail_json, cards_dict
-			return None, None
+				except Exception as e:
+					logger.error(f"[{self.name}] Ошибка сборки артикула {sku}: {e}")
+					failed_skus.append(sku)
+			return success_skus, failed_skus
 		except Exception as e:
 			logging.error(f"[Enricher] Ошибка выкачивания: {e}")
-			return None, None
+			raise e
 
 	def _build_headers(self, session: SessionData) -> dict:
 		"""Получить headers зароса"""
