@@ -37,17 +37,20 @@ class BaseWorker(ABC): #Может быть только с дочерним
 					logger.error(f"[{self.name}] Битая задача (Ошибка JSON decode): {raw_data}")
 					continue
 				
-				logger.debug(f"[{self.name}] Взял задачу в работу: {task_data}")
-				await self.process_task(task_data)
+				try:
+					await self.process_task(task_data)
+				except Exception as e:
+					logger.exception(f"[{self.name}] Ошибка при обработке задачи: {e}")
 
 			except asyncio.CancelledError:
 				logger.info(f"[{self.name}] Получен сигнал остановки контейнера. Завершаю работу...")
 				self._is_running = False
+				break
+			except Exception as e:
+				logger.error(f"[{self.name} Системная ошибка в цикле: {e}]")
+				await asyncio.sleep(2)
 		
 	@abstractmethod
 	async def process_task(self, task_data: dict):
 		"""Метод должен быть переопределен каждым воркером"""
 		pass
-		
-	async def stop(self):
-		self._is_running = False

@@ -8,8 +8,7 @@ services:
   clickhouse:
     image: clickhouse/clickhouse-server:latest
     ports:
-      - "8123:8123" #HTTP для графана 
-      - "9000:9000"
+      - "8123:8123" 
     environment:
       - CLICKHOUSE_USER=${CH_USER}
       - CLICKHOUSE_PASSWORD=${CH_PASS}
@@ -143,20 +142,19 @@ services:
       - clickhouse
     restart: always
 
-  # enricher:
-  #   build:
-  #     context: .
-  #     dockerfile: src/Dockerfile
-  #   container_name: hyperion_enricher
-  #   volumes:
-  #     - ./src:/app
-  #     - ./data:/app/data
-  #   env_file:
-  #     - .env
-  #   environment:
-  #     - PYTHONPATH=/app
-  #   command: python main.py --worker enricher
-  #   depends_on:
-  #     - redis
-  #     - clickhouse
-  #   restart: always
+  enricher:
+    build:
+      context: .
+      dockerfile: src/Dockerfile
+    volumes:
+      - ./src:/app
+      - ./data:/app/data
+    env_file:
+      - .env
+    environment:
+      - PYTHONPATH=/app
+    command: python main.py --worker enricher
+    depends_on:
+      - redis
+      - clickhouse
+    restart: always

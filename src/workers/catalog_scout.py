@@ -54,7 +54,7 @@ class CatalogScout(BaseWorker):
 			if proxy_url: 
 				await self.proxy_manager.report_failure(proxy_url, self.proxy_version)
 			
-			await self.redis.sadd(self.queue_name, json.dumps(task_data))
+			await self.redis.rpush(self.queue_name, json.dumps(task_data))
 
 	async def _traverse_tree(self, node: dict) -> int:
 		"""
@@ -76,7 +76,7 @@ class CatalogScout(BaseWorker):
 				"price_max": 1_000_000
 			}
 		
-			await self.redis.sadd("tasks:catalog", json.dumps(start_task))
+			await self.redis.rpush("tasks:catalog", json.dumps(start_task))
 			added_count += 1
 		
 		elif isinstance(childs, list):

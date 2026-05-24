@@ -45,7 +45,7 @@ class CatalogSplitter(BaseWorker):
 
 		is_failed = False
 		try:
-			async with httpx.AsyncClient(proxy=proxy_url, headers=headers, timeout=15) as client:
+			async with httpx.AsyncClient(proxy=proxy_url, headers=headers, timeout=20) as client:
 				#Точечная докачка страниц
 				if isinstance(pages_to_fetch, list):
 					await self._collect_ids(task_data, client)
@@ -70,8 +70,8 @@ class CatalogSplitter(BaseWorker):
 					task_left = {**task_data, "price_min": price_min, "price_max": mid_price}
 					task_right = {**task_data, "price_min": mid_price+1, "price_max": price_max}
 
-					await self.redis.sadd(self.queue_name, json.dumps(task_left))
-					await self.redis.sadd(self.queue_name, json.dumps(task_right))
+					await self.redis.rpush(self.queue_name, json.dumps(task_left))
+					await self.redis.rpush(self.queue_name, json.dumps(task_right))
 
 					logger.info(f"[{category_name}] Роняем лимит ({total} > 10к). Дробим цены.")
 				
@@ -86,6 +86,8 @@ class CatalogSplitter(BaseWorker):
 						logger.debug(f"[{category_name}] Пусто...")
 		except httpx.ConnectTimeout:
 			logger.warning(f"[Splitter] Время подключения истекло.")
+			is_failed = True
+			await self._return_task_to_queue(task_data)
 		except Exception as e:
 			logger.error(f"[Splitter] Ошибка в категории {category_name}: {e}", exc_info=True)
 			is_failed = True
@@ -157,14 +159,14 @@ class CatalogSplitter(BaseWorker):
 		if all_skus:
 			raw_ids = [str(sku) for sku in all_skus]
 			await self.redis.sadd("tasks:enrich", *raw_ids)
-			logger.info(f"[Splitter] Собрано и отправлено {len(raw_ids)} ID в 'tasks:enrich' для [{category_name}]")
+			logger.warning(f"[Splitter] Собрано и отправлено {len(raw_ids)} ID в 'tasks:enrich' для [{category_name}]")
 	
 
 
 	async def _return_task_to_queue(self, task_data: CatalogTask):
 		async def _delayed_push():
 			await asyncio.sleep(1) #Чтобы не долбить вб быстрыми рестартами
-			await self.redis.sadd(self.queue_name, json.dumps(task_data))
+			await self.redis.rpush(self.queue_name, json.dumps(task_data))
 
 		asyncio.create_task(_delayed_push())
 

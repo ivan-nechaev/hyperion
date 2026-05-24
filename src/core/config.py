@@ -22,7 +22,7 @@ class Settings(BaseSettings):
 	CH_PASS: str
 	CH_DATABASE: str
 
-	CH_BATCH_SIZE_: int
+	CH_BATCH_SIZE: int
 
 	# Ролько воркера (по умолчанию)
 	WORKER_ROLE: str
