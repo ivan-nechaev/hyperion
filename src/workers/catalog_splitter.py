@@ -35,7 +35,7 @@ class CatalogSplitter(BaseWorker):
 
 		logger.info(f"Проверяю [{category_name}] ({price_min} - {price_max} руб.)")
 
-	
+
 		proxy_url = await self.proxy_manager.get_proxy_url(self.proxy_version)
 		session = await self.session_manager.get_session()
 
@@ -159,7 +159,7 @@ class CatalogSplitter(BaseWorker):
 		if all_skus:
 			raw_ids = [str(sku) for sku in all_skus]
 			await self.redis.sadd("tasks:enrich", *raw_ids)
-			logger.warning(f"[Splitter] Собрано и отправлено {len(raw_ids)} ID в 'tasks:enrich' для [{category_name}]")
+			logger.info(f"[Splitter] Собрано и отправлено {len(raw_ids)} ID в 'tasks:enrich' для [{category_name}]")
 	
 
 

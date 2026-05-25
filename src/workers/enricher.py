@@ -35,11 +35,11 @@ class Enricher(BaseWorker):
 
 		self.buffer_products = []
 
-		self.BATCH_SIZE_API = 100
+		self.BATCH_SIZE_API = 500
 		self.BATCH_SIZE_DB = 5_000
 
 		self.basket_router = wb_basket_router
-		self.semaphore = asyncio.Semaphore(5)
+		self.semaphore = asyncio.Semaphore(10)
 		self.ch_client = clickhouse_client
 
 	async def run(self):
@@ -83,7 +83,6 @@ class Enricher(BaseWorker):
 		try:
 			async with AsyncSession(proxies=proxies, impersonate="chrome120", timeout=15.0) as client:
 				success_skus, failed_skus = await self.fetch_cards_data(client, session, skus_batch)
-				logger.warning(failed_skus)
 				#Скидываем хорошие карточки в буфер
 				if success_skus:
 					self.buffer_products.extend(success_skus)
