@@ -78,7 +78,7 @@ class WBBasketRouter:
 				return res_str.split(':')[1]
 		
 			#Если привысил все лимиты, возвращаем дефолтный последний баскет
-			last_element = await self.redis.zrange(self.wb_basket_key, start=-1, stop=-1)
+			last_element = await self.redis.zrange(self.wb_basket_key, start=-1, end=-1)
 
 			if last_element:
 				res_str = last_element[0].decode('utf-8') if isinstance(last_element[0], bytes) else last_element[0]
