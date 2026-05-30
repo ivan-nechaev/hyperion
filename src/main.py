@@ -27,7 +27,7 @@ async def run_manager(redis: Redis):
 	session_manager = SessionManager(
 		redis=redis,
 		generator=session_generator,
-		target_limit=100
+		target_limit=50
 	)
 
 	#Заливаем прокси в Redis

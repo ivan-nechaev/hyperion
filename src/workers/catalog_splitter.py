@@ -88,6 +88,10 @@ class CatalogSplitter(BaseWorker):
 			logger.warning(f"[Splitter] Время подключения истекло.")
 			is_failed = True
 			await self._return_task_to_queue(task_data)
+		except httpx.ReadTimeout:
+			logger.warning(f"[Splitter] Время чтения истекло.")
+			is_failed = True
+			await self._return_task_to_queue(task_data)
 		except Exception as e:
 			logger.error(f"[Splitter] Ошибка в категории {category_name}: {e}", exc_info=True)
 			is_failed = True

@@ -14,7 +14,7 @@ logger = logging.getLogger(__name__)
 
 from redis import asyncio as aioredis
 class ProxyManager:
-	def __init__(self, redis: aioredis.Redis, cooldown_sec: int = 300):
+	def __init__(self, redis: aioredis.Redis, cooldown_sec: int = 30):
 		self.redis = redis
 		self.cooldown_sec = cooldown_sec
 		self.key_pattern = "proxies:{version}:{status}"
