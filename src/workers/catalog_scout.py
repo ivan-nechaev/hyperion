@@ -6,7 +6,6 @@ from redis import Redis
 
 from core.base_worker import BaseWorker
 from core.proxy_manager import ProxyManager
-from core.schemas import CatalogTask
 
 
 class CatalogScout(BaseWorker):
@@ -42,45 +41,41 @@ class CatalogScout(BaseWorker):
 				if proxy_url:
 					await self.proxy_manager.put_back(proxy_url, self.proxy_version)
 
-				# Обход дерева категорий
-				total_added = 0
-				for root_node in catalog_tree:
-					total_added += await self._traverse_tree(root_node)
-				
-				logger.info(f"[Scout] Сбор завершен! Создано {total_added} стартовых задач (url) в 'tasks:catalog'")
-
 		except Exception as e:
 			logger.error(f"[Scout] Ошибка при парсинге дерева категорий: {e}")
 			if proxy_url: 
 				await self.proxy_manager.report_failure(proxy_url, self.proxy_version)
-			
 			await self.redis.rpush(self.queue_name, json.dumps(task_data))
+			return 
 
-	async def _traverse_tree(self, node: dict) -> int:
+		if catalog_tree:
+				try:
+					# Обход дерева категорий
+					seed_queries = set()
+					for root_node in catalog_tree:
+						self._traverse_tree(root_node, seed_queries)
+
+					if seed_queries:
+						await self.redis.rpush("tasks:catalog", *seed_queries)
+
+					logger.info(f"[Scout] Сбор завершен! Создано {len(seed_queries)} стартовых задач (запросов) в 'tasks:catalog'")
+				except Exception as e:
+					logger.error(f"[Scout] Ошибка при парсинге: {e}")
+
+
+	def _traverse_tree(self, node: dict, results_list: set) -> int:
 		"""
 		Рекурсивная функция обхода дерева котолога.
 		Ищет конечные категории и отправляет в очередь 'tasks:catalog'
 		"""
-		added_count = 0
 		url = node.get("url")
 		childs = node.get("childs")
-		search_query = node.get("searchQuery")
+		category_name = node.get("name")
 
-		if not childs and url and search_query: #Категория дочерняя и готова к парсингу
-			start_task: CatalogTask = {
-				"category_name": node.get("name", "Unknown"),
-				"url": url,
-				"search_query": search_query,
-				"pages": None,
-				"price_min": 1,
-				"price_max": 1_000_000
-			}
-		
-			await self.redis.rpush("tasks:catalog", json.dumps(start_task))
-			added_count += 1
+		if not childs and url and category_name: #Категория дочерняя и готова к парсингу
+			clean_name = category_name.strip().lower()
+			results_list.add(clean_name)
 		
 		elif isinstance(childs, list):
 			for child in childs:
-				added_count += await self._traverse_tree(child)
-		
-		return added_count
+				self._traverse_tree(child, results_list)
